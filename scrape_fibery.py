@@ -482,12 +482,41 @@ def upsert_jsonl(path: str, key: str, updates: Dict[str, Any], live_keys: Option
     return n
 
 
+def collect_entity_doc_secrets(manifest_entries: Dict[str, Any], target_dir: str) -> Set[str]:
+    """Collect document secrets attached to live, accessible entities in manifest_entries."""
+    secrets: Set[str] = set()
+    for db_name, entry in manifest_entries.items():
+        if db_name == DOC_DB:
+            continue
+        doc_fields = [f["name"] for f in entry.get("fields", []) if f.get("is_doc")]
+        if not doc_fields:
+            continue
+        abs_file = os.path.join(target_dir, entry["file"])
+        if not os.path.exists(abs_file):
+            continue
+        with open(abs_file, "r", encoding="utf-8") as f:
+            for line in f:
+                if "Collaboration~Documents/secret" not in line:
+                    continue
+                try:
+                    record = json.loads(line)
+                    for df in doc_fields:
+                        val = record.get(df)
+                        if isinstance(val, dict):
+                            sec = val.get("Collaboration~Documents/secret")
+                            if sec:
+                                secrets.add(sec)
+                except Exception:
+                    pass
+    return secrets
+
+
 def refresh_documents(client: FiberyClient, secrets: List[str], target_dir: str, batch_size: int = 200) -> int:
     """Re-fetch rich-text bodies and merge them into documents.jsonl and documents/*.md."""
     fetched: Dict[str, Any] = {}
     for i in range(0, len(secrets), batch_size):
         for doc in client.batch_get_documents(secrets[i:i + batch_size], format="md"):
-            if doc.get("secret"):
+            if isinstance(doc, dict) and doc.get("secret") and not doc.get("error") and doc.get("content") is not None:
                 fetched[doc["secret"]] = doc
     documents_dir = os.path.join(target_dir, "documents")
     os.makedirs(documents_dir, exist_ok=True)
@@ -508,6 +537,7 @@ def update_database(
     server_count: Optional[int],
     page_size: int,
     target_dir: str,
+    manifest_entries: Optional[Dict[str, Any]] = None,
 ) -> int:
     """Merge entities changed since `since` into an existing JSONL file; returns the new row count."""
     changed = fetch_all(client, db_name, select_fields, page_size, since_field, since)
@@ -525,11 +555,23 @@ def update_database(
         deleted = before - n
 
     docs = 0
+    skipped = 0
     if db_name == DOC_DB and os.path.exists(os.path.join(target_dir, "documents.jsonl")):
-        secrets = sorted({r["Collaboration~Documents/secret"] for r in changed if r.get("Collaboration~Documents/secret")})
-        docs = refresh_documents(client, secrets, target_dir)
+        candidate_secrets = {r["Collaboration~Documents/secret"] for r in changed if r.get("Collaboration~Documents/secret")}
+        if candidate_secrets:
+            # Only fetch documents attached to live, accessible entities; DOC_DB also
+            # contains orphaned/inaccessible rows that fail Fibery's container permission check.
+            if manifest_entries is not None:
+                live_secrets = collect_entity_doc_secrets(manifest_entries, target_dir)
+                secrets = sorted(candidate_secrets & live_secrets)
+                skipped = len(candidate_secrets) - len(secrets)
+            else:
+                secrets = sorted(candidate_secrets)
+            if secrets:
+                docs = refresh_documents(client, secrets, target_dir)
 
-    print(f"    ✓ {len(changed):,} changed, {deleted:,} deleted, {docs:,} bodies refreshed -> {n:,} total")
+    skip_note = f", {skipped:,} unattached/inaccessible skipped" if skipped else ""
+    print(f"    ✓ {len(changed):,} changed, {deleted:,} deleted, {docs:,} bodies refreshed{skip_note} -> {n:,} total")
     return n
 
 
@@ -617,9 +659,11 @@ def fetch_all_documents(
         try:
             docs = client.batch_get_documents(chunk, format="md")
             for doc in docs:
+                if not isinstance(doc, dict) or doc.get("error"):
+                    continue
                 sec = doc.get("secret")
-                content = doc.get("content", "")
-                if sec:
+                content = doc.get("content")
+                if sec and content is not None:
                     doc_path = os.path.join(documents_dir, f"{sec}.md")
                     with open(doc_path, "w", encoding="utf-8") as f:
                         f.write(content)
@@ -821,7 +865,8 @@ def main():
         for name, entry in previous_manifest.items():
             previous_fields[name] = [fm["name"] for fm in entry.get("fields", [])]
 
-    sorted_dbs = sorted(target_dbs, key=lambda name: db_counts.get(name, 0))
+    # Process DOC_DB last so entity updates/deletions complete before refreshing doc bodies.
+    sorted_dbs = sorted(target_dbs, key=lambda name: (name == DOC_DB, db_counts.get(name, 0)))
 
     print(f"\n[Step 3/4] Scraping entity records to JSONL files...")
     all_rich_text_secrets: Set[str] = set()
@@ -893,6 +938,7 @@ def main():
                 n = update_database(
                     client, db_name, select_fields, abs_file_path, since_field, since,
                     db_counts.get(db_name), args.page_size, target_dir,
+                    manifest_entries=manifest_entries,
                 )
             except Exception as e:
                 print(f"    ✗ ERROR updating '{db_name}': {e}", file=sys.stderr)
@@ -951,30 +997,7 @@ def main():
 
     if args.fetch_documents and not args.update:
         print("\n[Optional] Extracting rich-text document secrets from scraped JSONL files...")
-        doc_fields_by_db = {}
-        for db_name, entry in manifest_entries.items():
-            doc_fields = [f["name"] for f in entry.get("fields", []) if f.get("is_doc")]
-            if doc_fields:
-                doc_fields_by_db[db_name] = doc_fields
-
-        for db_name, doc_fields in doc_fields_by_db.items():
-            rel_file = manifest_entries[db_name]["file"]
-            abs_file = os.path.join(target_dir, rel_file)
-            if not os.path.exists(abs_file):
-                continue
-            with open(abs_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    try:
-                        record = json.loads(line)
-                        for df in doc_fields:
-                            val = record.get(df)
-                            if isinstance(val, dict):
-                                sec = val.get("Collaboration~Documents/secret")
-                                if sec:
-                                    all_rich_text_secrets.add(sec)
-                    except Exception:
-                        pass
-
+        all_rich_text_secrets = collect_entity_doc_secrets(manifest_entries, target_dir)
         print(f"  ✓ Found {len(all_rich_text_secrets):,} unique rich-text document secrets")
         if all_rich_text_secrets:
             fetch_all_documents(client, all_rich_text_secrets, documents_dir, verbose=args.verbose)

@@ -149,38 +149,61 @@ def load_auth_config(config_path: str) -> tuple[str, str]:
 
 
 def collect_document_secrets(databases_dir: str) -> Set[str]:
-    """Collect all unique non-null document secrets from scraped JSONL files."""
-    doc_table = os.path.join(databases_dir, "Collaboration~Documents__Document.jsonl")
-    secrets: Set[str] = set()
+    """Collect unique non-null document secrets attached to live, accessible entities.
 
-    if os.path.exists(doc_table):
-        print(f"[INFO] Scanning {doc_table} for document secrets...")
-        with open(doc_table, "r", encoding="utf-8") as f:
-            for line in f:
-                try:
-                    record = json.loads(line)
-                    sec = record.get("Collaboration~Documents/secret")
-                    if sec:
-                        secrets.add(sec)
-                except Exception:
-                    pass
+    Skips Collaboration~Documents__Document.jsonl because it contains orphaned
+    and inaccessible documents that fail Fibery's container permission check.
+    """
+    secrets: Set[str] = set()
+    target_dir = os.path.dirname(os.path.abspath(databases_dir))
+    manifest_file = os.path.join(target_dir, "manifest.json")
+
+    if os.path.exists(manifest_file):
+        print(f"[INFO] Scanning entity JSONL files listed in {manifest_file} for document secrets...")
+        with open(manifest_file, "r", encoding="utf-8") as mf:
+            manifest_dbs = json.load(mf).get("databases", {})
+        for db_name, entry in manifest_dbs.items():
+            if db_name == "Collaboration~Documents/Document":
+                continue
+            doc_fields = [f["name"] for f in entry.get("fields", []) if f.get("is_doc")]
+            if not doc_fields:
+                continue
+            fp = os.path.join(target_dir, entry["file"])
+            if not os.path.exists(fp):
+                continue
+            with open(fp, "r", encoding="utf-8") as f:
+                for line in f:
+                    if "Collaboration~Documents/secret" not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                        for df in doc_fields:
+                            val = record.get(df)
+                            if isinstance(val, dict):
+                                sec = val.get("Collaboration~Documents/secret")
+                                if sec:
+                                    secrets.add(sec)
+                    except Exception:
+                        pass
     else:
-        # Fallback: scan all JSONL files in databases dir
-        print(f"[INFO] Scanning all JSONL files in {databases_dir}...")
+        print(f"[INFO] Scanning entity JSONL files in {databases_dir}...")
         for fn in os.listdir(databases_dir):
-            if fn.endswith(".jsonl"):
-                fp = os.path.join(databases_dir, fn)
-                with open(fp, "r", encoding="utf-8") as f:
-                    for line in f:
-                        try:
-                            record = json.loads(line)
-                            for k, v in record.items():
-                                if isinstance(v, dict):
-                                    sec = v.get("Collaboration~Documents/secret")
-                                    if sec:
-                                        secrets.add(sec)
-                        except Exception:
-                            pass
+            if not fn.endswith(".jsonl") or fn == "Collaboration~Documents__Document.jsonl":
+                continue
+            fp = os.path.join(databases_dir, fn)
+            with open(fp, "r", encoding="utf-8") as f:
+                for line in f:
+                    if "Collaboration~Documents/secret" not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                        for v in record.values():
+                            if isinstance(v, dict):
+                                sec = v.get("Collaboration~Documents/secret")
+                                if sec:
+                                    secrets.add(sec)
+                    except Exception:
+                        pass
 
     return secrets
 
@@ -334,9 +357,11 @@ def main():
             docs = client.batch_get_documents(chunk, format="md")
             saved_in_batch = []
             for doc in docs:
+                if not isinstance(doc, dict) or doc.get("error"):
+                    continue
                 sec = doc.get("secret")
-                content = doc.get("content", "")
-                if sec:
+                content = doc.get("content")
+                if sec and content is not None:
                     # 1. Write individual markdown file
                     doc_path = os.path.join(documents_dir, f"{sec}.md")
                     with open(doc_path, "w", encoding="utf-8") as f:
