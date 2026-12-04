@@ -68,11 +68,24 @@ fn syntax_text() -> String {
 
 impl AppState {
     pub fn new(eng: Engine, rows: Rows, data: PathBuf, web: PathBuf) -> anyhow::Result<Self> {
-        let api_key = std::env::var("HOME")
+        let api_key = std::env::var("FIBERY_API_KEY")
             .ok()
-            .and_then(|h| std::fs::read(Path::new(&h).join(".phab-helper.json")).ok())
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|v| v["fibery"]["api_key"].as_str().map(String::from));
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                std::env::var("HOME")
+                    .ok()
+                    .and_then(|h| std::fs::read_to_string(Path::new(&h).join(".config/fibery/token")).ok())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                std::env::var("HOME")
+                    .ok()
+                    .and_then(|h| std::fs::read(Path::new(&h).join(".phab-helper.json")).ok())
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    .and_then(|v| v["fibery"]["api_key"].as_str().map(String::from))
+            });
         let cache = web.join("cache/files");
         std::fs::create_dir_all(&cache)?;
         let docs_cache = web.join("cache/docs");
