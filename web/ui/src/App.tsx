@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Sidebar from "./Sidebar";
 import SearchPage, { markKeystroke } from "./SearchPage";
@@ -27,6 +27,18 @@ function SearchBar() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");
+  const toggleTheme = () => {
+    const next = !dark;
+    setDark(next);
+    if (next) {
+      document.documentElement.dataset.theme = "dark";
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    try { localStorage.setItem("vibery.theme", next ? "dark" : "light"); } catch {}
+  };
+
   return (
     <div className="topbar">
       <div className="searchbox">
@@ -46,6 +58,24 @@ function SearchBar() {
           }}
         />
       </div>
+      <button
+        type="button"
+        className="theme-btn"
+        onClick={toggleTheme}
+        title={dark ? "Switch to light mode" : "Switch to dark mode"}
+        aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+      >
+        {dark ? (
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+          </svg>
+        ) : (
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        )}
+      </button>
     </div>
   );
 }

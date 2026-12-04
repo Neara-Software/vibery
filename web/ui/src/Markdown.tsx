@@ -61,13 +61,13 @@ function FileImage(props: ComponentProps<"img">) {
   );
 }
 
-const HL: Record<string, string> = { YELLOW: "#ffecc4", BLUE: "#e1eeff", GREEN: "#daf6ca", RED: "#ffe8e6", GREY: "#eee" };
+const HL: Record<string, string> = { YELLOW: "var(--hl-yellow)", BLUE: "var(--hl-blue)", GREEN: "var(--hl-green)", RED: "var(--hl-red)", GREY: "var(--hl-grey)" };
 
 const components: Components = {
   span(p) {
     const bg = (p as any).bgColor as string | undefined;
     if (!bg) return <span>{p.children}</span>;
-    return <span className="hl" style={{ background: HL[bg.toUpperCase()] ?? "#daf6ca" }}>{p.children}</span>;
+    return <span className="hl" style={{ background: HL[bg.toUpperCase()] ?? "var(--hl-green)" }}>{p.children}</span>;
   },
   a({ href = "", children }) {
     if (href.startsWith("/") && !href.startsWith("/api/")) return <Link to={href}>{children}</Link>;
@@ -85,7 +85,7 @@ const components: Components = {
     if (!color) return <blockquote>{p.children}</blockquote>;
     const icon = (p as any)["data-icon"] as string;
     return (
-      <div className="callout" style={{ borderColor: color, background: `color-mix(in srgb, ${color} 9%, white)` }}>
+      <div className="callout" style={{ borderColor: color, background: `color-mix(in srgb, ${color} 11%, var(--pane))` }}>
         <span className="callout-icon" style={{ color }}>{EMOJI[icon] ?? (icon?.startsWith(":") ? "❗" : "ⓘ")}</span>
         <div className="callout-body">{p.children as ReactNode}</div>
       </div>
