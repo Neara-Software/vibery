@@ -220,7 +220,7 @@ impl Engine {
         }
         let tok = &toks[0];
         let dist = fuzzy.or_else(|| {
-            if auto_fuzzy && !prefix {
+            if auto_fuzzy {
                 crate::text::auto_fuzz(tok)
             } else {
                 None

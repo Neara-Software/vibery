@@ -1,6 +1,6 @@
 use crate::catalog::{short_name, space_name, FieldKind};
 use crate::engine::Engine;
-use crate::query::{Parser, Sort};
+use crate::query::{Node, Parser, Sort};
 use crate::rows::Rows;
 use crate::util::{format_uuid, parse_datetime, parse_uuid};
 use axum::body::Body;
@@ -210,9 +210,37 @@ struct SearchQ {
     sort: Option<String>,
 }
 
+fn enable_trailing_prefix(node: &mut Node) {
+    match node {
+        Node::Word { raw, prefix, fuzzy, .. } => {
+            if !*prefix && fuzzy.is_none() && raw.chars().count() >= 2 {
+                *prefix = true;
+            }
+        }
+        Node::And(xs) | Node::Or(xs) => {
+            if let Some(last) = xs.iter_mut().rev().find(|n| {
+                !matches!(
+                    n,
+                    Node::Db(_)
+                        | Node::Space(_)
+                        | Node::Actor { .. }
+                        | Node::Date { .. }
+                        | Node::Enum { .. }
+                        | Node::State(_)
+                        | Node::Has(_)
+                )
+            }) {
+                enable_trailing_prefix(last);
+            }
+        }
+        _ => {}
+    }
+}
+
 async fn search(State(s): State<St>, Query(p): Query<SearchQ>) -> ApiResult {
     tokio::task::spawn_blocking(move || {
         let (mut spec, warns) = Parser::parse(p.q.as_deref().unwrap_or(""));
+        enable_trailing_prefix(&mut spec.root);
         spec.limit = p.limit.unwrap_or(50).min(500);
         if let Some(so) = p.sort.as_deref() {
             spec.sort = match so {
@@ -509,7 +537,75 @@ async fn static_cache(req: Request, next: Next) -> Response {
     res
 }
 
-pub fn router(state: St, dist: &Path) -> Router {
+type AccessLogFile = Option<Arc<std::sync::Mutex<std::fs::File>>>;
+
+fn header_val(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+async fn access_log(State(log_file): State<AccessLogFile>, req: Request, next: Next) -> Response {
+    let t0 = std::time::Instant::now();
+    let method = req.method().as_str().to_string();
+    let path = req.uri().path().to_string();
+    let query = req.uri().query().map(String::from);
+    let user = header_val(req.headers(), "tailscale-user-login");
+    let user_name = header_val(req.headers(), "tailscale-user-name");
+    let ip = header_val(req.headers(), "x-forwarded-for")
+        .and_then(|s| s.split(',').next().map(|p| p.trim().to_string()))
+        .filter(|s| !s.is_empty());
+
+    let res = next.run(req).await;
+    let status = res.status().as_u16();
+    let ms = (t0.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
+
+    if let Some(ref f) = log_file {
+        let ts = time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default();
+        let line = json!({
+            "ts": ts,
+            "user": user,
+            "name": user_name,
+            "ip": ip,
+            "method": method,
+            "path": path,
+            "query": query,
+            "status": status,
+            "ms": ms,
+        });
+        if let Ok(mut guard) = f.lock() {
+            use std::io::Write as _;
+            let _ = writeln!(guard, "{line}");
+        }
+    }
+    eprintln!(
+        "access {} {} {}{} {:.1}ms user={} ip={}",
+        status,
+        method,
+        path,
+        query.as_deref().map(|q| format!("?{q}")).unwrap_or_default(),
+        ms,
+        user.as_deref().unwrap_or("-"),
+        ip.as_deref().unwrap_or("-"),
+    );
+    res
+}
+
+pub fn router(state: St, dist: &Path, access_log_path: Option<&Path>) -> anyhow::Result<Router> {
+    let log_file: AccessLogFile = match access_log_path {
+        Some(p) => {
+            if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            let f = std::fs::OpenOptions::new().create(true).append(true).open(p)?;
+            Some(Arc::new(std::sync::Mutex::new(f)))
+        }
+        None => None,
+    };
     let spa = ServeDir::new(dist).fallback(ServeFile::new(dist.join("index.html")));
     let api = Router::new()
         .route("/api/search", get(search))
@@ -520,10 +616,11 @@ pub fn router(state: St, dist: &Path) -> Router {
         .route("/api/files/:fid", get(file))
         .route("/api/doc/:secret", get(get_doc).put(put_doc))
         .with_state(state);
-    Router::new()
+    Ok(Router::new()
         .merge(api)
         .fallback_service(Router::new().fallback_service(spa).layer(middleware::from_fn(static_cache)))
         .layer(CompressionLayer::new())
+        .layer(middleware::from_fn_with_state(log_file, access_log)))
 }
 
 #[allow(unused)]

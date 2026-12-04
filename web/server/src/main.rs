@@ -35,6 +35,8 @@ struct Cli {
     web: PathBuf,
     #[arg(long, default_value = "127.0.0.1:7878")]
     addr: String,
+    #[arg(long)]
+    access_log: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -48,7 +50,7 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(api::AppState::new(engine, rows, cli.data.clone(), cli.web.clone())?);
     state.warm();
     eprintln!("warm {:.2}s", t0.elapsed().as_secs_f64());
-    let app = api::router(state, &cli.web.join("ui/dist"));
+    let app = api::router(state, &cli.web.join("ui/dist"), cli.access_log.as_deref())?;
     let listener = tokio::net::TcpListener::bind(&cli.addr).await?;
     eprintln!("listening on http://{} ({:.2}s)", cli.addr, t0.elapsed().as_secs_f64());
     axum::serve(listener, app).await?;
