@@ -4,6 +4,58 @@ import Sidebar from "./Sidebar";
 import SearchPage, { markKeystroke } from "./SearchPage";
 import EntityPage, { FiberyUrlPage } from "./EntityPage";
 import Home from "./Home";
+import { SyntaxPage } from "./Syntax";
+
+function applyTheme(dark: boolean) {
+  if (dark) {
+    document.documentElement.dataset.theme = "dark";
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+}
+
+function ThemeToggle() {
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== "vibery.theme") return;
+      const next = e.newValue === "dark";
+      setDark(next);
+      applyTheme(next);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  const toggleTheme = () => {
+    const next = !dark;
+    setDark(next);
+    applyTheme(next);
+    try { localStorage.setItem("vibery.theme", next ? "dark" : "light"); } catch {}
+  };
+
+  return (
+    <button
+      type="button"
+      className="theme-btn"
+      onClick={toggleTheme}
+      title={dark ? "Switch to light mode" : "Switch to dark mode"}
+      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+    >
+      {dark ? (
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+        </svg>
+      ) : (
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </svg>
+      )}
+    </button>
+  );
+}
 
 function SearchBar() {
   const [params] = useSearchParams();
@@ -27,18 +79,6 @@ function SearchBar() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");
-  const toggleTheme = () => {
-    const next = !dark;
-    setDark(next);
-    if (next) {
-      document.documentElement.dataset.theme = "dark";
-    } else {
-      delete document.documentElement.dataset.theme;
-    }
-    try { localStorage.setItem("vibery.theme", next ? "dark" : "light"); } catch {}
-  };
-
   return (
     <div className="topbar">
       <div className="searchbox">
@@ -58,29 +98,12 @@ function SearchBar() {
           }}
         />
       </div>
-      <button
-        type="button"
-        className="theme-btn"
-        onClick={toggleTheme}
-        title={dark ? "Switch to light mode" : "Switch to dark mode"}
-        aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-      >
-        {dark ? (
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-          </svg>
-        ) : (
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-          </svg>
-        )}
-      </button>
+      <ThemeToggle />
     </div>
   );
 }
 
-export default function App() {
+function AppShell() {
   return (
     <div className="app">
       <Sidebar />
@@ -97,5 +120,14 @@ export default function App() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/syntax" element={<SyntaxPage headerAction={<ThemeToggle />} />} />
+      <Route path="*" element={<AppShell />} />
+    </Routes>
   );
 }

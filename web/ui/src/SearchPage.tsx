@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { dbFilter, getSyntax, hitCache, prefetchEntity, search, SearchResp } from "./api";
+import { dbFilter, hitCache, prefetchEntity, search, SearchResp } from "./api";
 import { HitRow } from "./HitRow";
+import { PopOutLink, SyntaxPanel } from "./Syntax";
 
 let lastKey = 0;
 export const markKeystroke = () => { lastKey = performance.now(); };
@@ -74,7 +75,10 @@ export default function SearchPage() {
           {res && <span className="muted">server {res.took_ms.toFixed(1)} ms</span>}
           {latency != null && <span className="muted" title="keystroke → results rendered, incl. debounce">key→render {latency.toFixed(0)} ms</span>}
           <span className="spacer" />
-          <button className="link-btn" onClick={() => setShowSyntax((s) => !s)}>{showSyntax ? "Hide syntax" : "Syntax ?"}</button>
+          <span className="syntax-actions">
+            <button className="link-btn" onClick={() => setShowSyntax((s) => !s)}>{showSyntax ? "Hide syntax" : "Syntax ?"}</button>
+            <PopOutLink className="link-btn icon-link" title="Pop out query syntax into a new window" />
+          </span>
         </div>
         {err && <div className="error">{err}</div>}
         {res?.warnings.map((w) => <div key={w} className="warning">{w}</div>)}
@@ -86,8 +90,8 @@ export default function SearchPage() {
         </div>
         <div className="keyhints"><kbd>↑</kbd><kbd>↓</kbd> navigate <kbd>↵</kbd> open <kbd>/</kbd> <kbd>⌘K</kbd> focus search</div>
       </div>
-      <aside className="facets">
-        {showSyntax ? <Syntax /> : res && res.by_db.length > 0 && (
+      <aside className={showSyntax ? "facets facets-syntax" : "facets"}>
+        {showSyntax ? <SyntaxPanel /> : res && res.by_db.length > 0 && (
           <>
             <div className="facet-title">Databases</div>
             {res.by_db.map(([db, n]) => (
@@ -101,10 +105,4 @@ export default function SearchPage() {
       </aside>
     </div>
   );
-}
-
-function Syntax() {
-  const [t, setT] = useState<string>("");
-  useEffect(() => { getSyntax().then(setT, (e) => setT(String(e))); }, []);
-  return <pre className="syntax">{t}</pre>;
 }
