@@ -128,6 +128,11 @@ impl Rows {
         Some((serde_json::from_slice(&buf).ok()?, self.file_db[fi as usize]))
     }
 
+    /// Ids of every row in one catalog db.
+    pub fn ids_in(&self, db: u32) -> impl Iterator<Item = u128> + '_ {
+        self.offs.iter().filter(move |o| self.file_db[o.1 as usize] == db).map(|o| o.0)
+    }
+
     pub fn resolve_pid(&self, db: u32, pid: u32) -> Option<u128> {
         let i = self.pids.partition_point(|p| (p.0, p.1) < (db, pid));
         let p = self.pids.get(i)?;

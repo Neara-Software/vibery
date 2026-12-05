@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Entity, fmtDate, getEntity, hitCache, invalidateEntity, Person, prefetchEntity, resolve, shortDb } from "./api";
+import { createEntity, Entity, fmtDate, getContract, getEntity, hitCache, invalidateEntity, Person, prefetchEntity, resolve, shortDb } from "./api";
 import { DbBadge, DbIcon } from "./HitRow";
 import { hue } from "./Sidebar";
 
@@ -55,6 +55,7 @@ export default function EntityPage() {
           <DbBadge db={head.db} />
           {head.public_id && <span className="badge pid">#{head.public_id}</span>}
           {head.state && <span className="badge state">{head.state}</span>}
+          {cur && <NewChild e={cur} />}
           {cur?.url && <a className="badge ext" href={`https://neara.fibery.io${cur.url}`} target="_blank" rel="noreferrer">open in Fibery ↗</a>}
         </div>
         <h1 className="entity-title">{head.title || "Untitled"}</h1>
@@ -91,6 +92,35 @@ export default function EntityPage() {
       </div>
     </div>
   );
+}
+
+/** Shown when the database has a single Parent field pointing at itself, as designs do. */
+function NewChild({ e }: { e: Entity }) {
+  const [title, setTitle] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getContract(e.db).then((c) => {
+      const parent = c.fields.find((f) => f.key === "Parent" && !f.many && f.target === e.db);
+      if (live && parent && c.title) setTitle(c.title);
+    }, () => {});
+    return () => { live = false; };
+  }, [e.db]);
+  if (!title) return null;
+  const go = async () => {
+    const name = window.prompt(`Name of the new child of "${e.title}"`);
+    if (!name?.trim()) return;
+    setBusy(true);
+    try {
+      const r = await createEntity(e.db, { [title]: name.trim(), Parent: e.id });
+      window.open(r.created.url, "_blank", "noreferrer");
+    } catch (err) {
+      window.alert(String((err as Error).message ?? err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <button className="badge ext link-btn" disabled={busy} onClick={go}>{busy ? "creating…" : "+ new child"}</button>;
 }
 
 function FieldRow({ e }: { e: Entity }) {

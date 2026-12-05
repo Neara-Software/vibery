@@ -66,6 +66,31 @@ export async function saveDoc(secret: string, markdown: string): Promise<{ ok: b
   return r.json();
 }
 
+export type Contract = {
+  database: string; title: string | null;
+  fields: { name: string; key: string; type: string; many: boolean; target?: string; values?: string[] }[];
+};
+const contracts = new Map<string, Promise<Contract>>();
+export function getContract(db: string): Promise<Contract> {
+  let p = contracts.get(db);
+  if (!p) contracts.set(db, (p = getJson<Contract>(`/api/contract?db=${encodeURIComponent(db)}`)));
+  return p;
+}
+
+export type Created = { created: { id: string; public_id: string; url: string } };
+/** POST /api/entities. Throws with every problem the server listed, one per line. */
+export async function createEntity(database: string, fields: Record<string, unknown>): Promise<Created> {
+  const r = await fetch("/api/entities", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ database, fields }),
+  });
+  const body = await r.json().catch(() => ({ error: `${r.status} ${r.statusText}` }));
+  if (!r.ok) {
+    const lines = (body.problems ?? []).map((p: { field: string; problem: string }) => `${p.field}: ${p.problem}`);
+    throw new Error([body.error, ...lines].join("\n"));
+  }
+  return body;
+}
+
 export function fmtDate(t: number): string {
   if (!t) return "";
   return new Date(t * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });

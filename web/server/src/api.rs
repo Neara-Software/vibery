@@ -18,15 +18,16 @@ use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 
 pub struct AppState {
-    eng: Engine,
-    rows: Rows,
-    data: PathBuf,
+    pub(crate) eng: Engine,
+    pub(crate) rows: Rows,
+    pub(crate) data: PathBuf,
     cache: PathBuf,
     docs_cache: PathBuf,
-    http: reqwest::Client,
-    api_key: Option<String>,
+    pub(crate) http: reqwest::Client,
+    pub(crate) api_key: Option<String>,
     mention: regex::Regex,
     syntax: String,
+    pub(crate) contracts: crate::create::Contracts,
 }
 
 type St = Arc<AppState>;
@@ -86,6 +87,7 @@ impl AppState {
                     .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                     .and_then(|v| v["fibery"]["api_key"].as_str().map(String::from))
             });
+        let contracts = crate::create::Contracts::load(&data)?;
         let cache = web.join("cache/files");
         std::fs::create_dir_all(&cache)?;
         let docs_cache = web.join("cache/docs");
@@ -102,6 +104,7 @@ impl AppState {
                 r"\[\[([^\[\]#]*)#([\^@])([0-9a-f-]{36})/([0-9a-f-]{36})\]\]",
             )?,
             syntax: syntax_text(),
+            contracts,
         })
     }
 
@@ -615,6 +618,8 @@ pub fn router(state: St, dist: &Path, access_log_path: Option<&Path>) -> anyhow:
         .route("/api/syntax", get(syntax))
         .route("/api/files/:fid", get(file))
         .route("/api/doc/:secret", get(get_doc).put(put_doc))
+        .route("/api/entities", axum::routing::post(crate::create::create))
+        .route("/api/contract", get(crate::create::contract))
         .with_state(state);
     Ok(Router::new()
         .merge(api)

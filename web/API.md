@@ -60,3 +60,48 @@ until fetched once; the UI should lazily call this endpoint for comments with nu
 Writes the local copy (`../documents/<secret>.md`). Pushes to Fibery ONLY when env
 `VIBERY_WRITE_THROUGH=1` (`PUT https://neara.fibery.io/api/documents/<secret>?format=md` with
 `{"content": markdown}`), so the prototype never writes to the shared workspace by default.
+
+## GET /api/contract?db=Engineering/Design
+What a create request may set on one database, read from `schema.json`. Computed, lookup,
+auto-linked, synced, hidden and read-only fields are left out. Option tables (workflow states,
+single-selects) list their `values`.
+```json
+{ "database": "Engineering/Design", "title": "Engineering/Name",
+  "fields": [{"name":"Engineering/Parent","key":"Parent","type":"an entity's public id, exact title or uuid",
+              "many":false,"target":"Engineering/Design"},
+             {"name":"workflow/state","key":"state","type":"…","many":false,
+              "target":"workflow/state_Engineering/Design","values":["Draft","InReview","Approved","Abandoned"]}],
+  "example": {"database":"Engineering/Design","fields":{"Name":"…"}} }
+```
+
+## POST /api/entities[?dry_run=1]
+Creates one entity in Fibery. Body:
+```json
+{ "database": "Engineering/Design",
+  "fields": { "Name": "Snap points", "Parent": "1154", "Teams": ["Design - Customer Solutions"],
+              "state": "Draft", "Description": "Markdown body" } }
+```
+- `database` is the full name. A field key is its full name or its last part (`Parent`, case-insensitive).
+- Values: text, numbers, booleans, `YYYY-MM-DD` dates and RFC 3339 date-times as JSON values; rich text
+  as a markdown string; a relation as a public id, a title or a uuid, and a list of those for a
+  to-many field; a user as a name, email or uuid. A title must match exactly one entity in the
+  local copy, ignoring case, spaces and punctuation.
+- Every field is checked against the schema and the local copy before anything is sent. If any
+  check fails the reply is `422` and nothing is written:
+  ```json
+  { "error": "2 problem(s); nothing was written. Fix these fields and send the request again.",
+    "problems": [{"field":"state","problem":"\"Nope\" is not one of: Draft, InReview, Approved, Abandoned"},
+                 {"field":"Name","problem":"is required: every entity needs a title"}],
+    "contract": "/api/contract?db=Engineering/Design" }
+  ```
+- `?dry_run=1` runs the same checks and returns the Fibery commands it would send, without writing.
+- Writing needs `VIBERY_WRITE_THROUGH=1`, as for documents; otherwise `403`.
+- It sends one `/api/commands` batch (`fibery.entity/create`, `add-collection-items` per to-many
+  field, then a query for the public id and document secrets), then `PUT`s each markdown field.
+  `201 {"created": {"id","public_id","url"}}` on success. If the entity was created but a later step
+  failed, the reply is `502` with `created` and `failed`, so the caller sets those fields on the
+  new entity instead of creating it again.
+- The new entity is not in the local copy until `scrape_fibery.py --update` and `vibery ingest`.
+
+The UI shows **+ new child** on entities whose database has a single `Parent` field pointing at
+itself (designs), which creates a child with just a name and opens it in Fibery.

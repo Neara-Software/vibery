@@ -20,6 +20,7 @@ mod util;
 
 mod rows;
 mod api;
+mod create;
 
 use clap::Parser as _;
 use std::path::PathBuf;
