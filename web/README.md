@@ -7,5 +7,5 @@ Prototype of a fast Fibery web UI over the local dump and the vibery index.
 
 - `API.md`: server/UI contract. `notes/look.md`: measured Fibery look & feel, with screenshots.
 - Dev: `pnpm dev` in web/ui (proxies /api to :7878).
-- Doc edits are saved locally only; set `VIBERY_WRITE_THROUGH=1` to push to Fibery.
+- Doc edits are saved locally only; set `VIBERY_WRITE_THROUGH=1` to push to Fibery. The same flag lets `POST /api/entities` create entities (see API.md).
 - Delete `web/cache/offsets.bin` after refreshing the dump.
